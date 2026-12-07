@@ -14,7 +14,7 @@
  *         rows:[{rowIndex, group, campaign, channel, engine, currentWeighting}],                  (v2: every row, in sheet order)
  *         warnings:[...]}
  *   POST {action:"write", token?, sheetId|sheetUrl, tabName?, results:[{rowIndex?, budgetGroup, campaign, cost, clicks, cpc, leads, cpl,
- *                                                                        grossPipeline, qualifiedPipeline, suggestedWeighting, lostIsRank, lostIsBudget,
+ *                                                                        grossPipeline, qualifiedPipeline, suggestedWeighting, lostIsRank, lostIsBudget, sal, cpSal,
  *                                                                        biddingStrategy, bidValue ("" clears a bid that is no longer set)}]}
  *     -> {success, rowsWritten, total, warnings:[...], columns:[the fields this write put in the sheet]}
  *   GET   -> {success:false, error:"POST only"}
@@ -84,6 +84,13 @@ var WRITE_COLUMNS = {
   suggestedWeighting: { patterns: [['weighting', 'suggested']], exact: false },
   lostIsRank:         { patterns: [['lost', 'rank']],           exact: false },
   lostIsBudget:       { patterns: [['lost', 'budget']],         exact: false },
+  /* SAL and cost per SAL (7 Dec 2026, Joe in #pod-jelsa: "add cpSAL and SAL into the performance data"). Matched on
+     WHOLE WORDS (`word`), because "sal" is inside "cpsal": a substring match would put SAL into the cpSAL column.
+     cpSal is matched first, so "Cost per SAL" is never taken for SAL; SAL is also `exact` (one word beside it at most,
+     so "No. SAL" fits and "Cost per SAL" does not). Both are matched FIRST: their whole-word patterns cannot take any
+     other column, while ['cost'] would take "Cost per SAL" on a tab with no plain Cost column. */
+  cpSal:              { patterns: [['cpsal'], ['cost', 'per', 'sal']], exact: false, word: true },
+  sal:                { patterns: [['sal']],                    exact: true,  word: true },
   /* The live bid (20 Oct 2026, Joe's "budget planner with actual bids"): tools reads it from the ad
      account at Write and overwrites these two. Strategy is matched first, so "Bidding Strategy" can never
      be taken for the bid; "Bid Value" (Abnormal) and "Manual Bid" (the template) are the bid. */
@@ -92,8 +99,8 @@ var WRITE_COLUMNS = {
 };
 
 var READ_MATCH_ORDER = ['budgetGroup', 'currentWeighting', 'suggestedWeighting', 'engine', 'channel', 'accountId', 'platformId', 'makeAmount', 'dailyBudget', 'campaignStatus', 'status', 'cost', 'clicks', 'cpc', 'leads', 'cpl', 'grossPipeline', 'qualifiedPipeline', 'campaign'];
-var WRITE_MATCH_ORDER = ['budgetGroup', 'suggestedWeighting', 'cost', 'clicks', 'cpc', 'leads', 'cpl', 'grossPipeline', 'qualifiedPipeline', 'lostIsRank', 'lostIsBudget', 'biddingStrategy', 'bidValue', 'campaign'];
-var WRITE_FIELDS = ['cost', 'clicks', 'cpc', 'leads', 'cpl', 'grossPipeline', 'qualifiedPipeline', 'suggestedWeighting', 'lostIsRank', 'lostIsBudget', 'biddingStrategy', 'bidValue'];
+var WRITE_MATCH_ORDER = ['cpSal', 'sal', 'budgetGroup', 'suggestedWeighting', 'cost', 'clicks', 'cpc', 'leads', 'cpl', 'grossPipeline', 'qualifiedPipeline', 'lostIsRank', 'lostIsBudget', 'biddingStrategy', 'bidValue', 'campaign'];
+var WRITE_FIELDS = ['cost', 'clicks', 'cpc', 'leads', 'cpl', 'grossPipeline', 'qualifiedPipeline', 'suggestedWeighting', 'lostIsRank', 'lostIsBudget', 'sal', 'cpSal', 'biddingStrategy', 'bidValue'];
 
 // ─── Shared Helpers ─────────────────────────────────────────────────
 
@@ -169,7 +176,8 @@ function buildColumnMap(sheet, columns, matchOrder) {
         for (var c = 0; c < normalized.length; c++) {
           if (matched[c]) continue;
           var header = normalized[c];
-          var allWordsMatch = pattern.every(function (word) { return header.indexOf(word) !== -1; });
+          var tokens = config.word ? header.split(/[^a-z0-9]+/).filter(Boolean) : null;
+          var allWordsMatch = pattern.every(function (word) { return tokens ? tokens.indexOf(word) !== -1 : header.indexOf(word) !== -1; });
           if (!allWordsMatch) continue;
           if (config.exact) {
             var headerWordCount = header.split(/\s+/).filter(Boolean).length;
